@@ -4,7 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Wareneingangskontrolle</title>
-  <link rel="stylesheet" href="/styles.css?v=20260929-goods-range">
+  <link rel="stylesheet" href="/styles.css?v=20261022-goods-review">
+  <style>
+    .goods-controls { flex-wrap:wrap; justify-content:flex-start; }
+    .goods-controls > label { flex:1 1 180px; min-width:0; }
+    .goods-controls input,.goods-controls select { box-sizing:border-box; width:100%; min-width:0; max-width:100%; }
+    .goods-filter-switch { flex:1 1 280px; min-width:0; }
+    .goods-filter-switch button { flex:1; min-width:0; white-space:normal; }
+    .goods-entry.reviewed-duplicate { border-color:#d92d20; background:#fff0ee; opacity:1; }
+    .goods-entry.reviewed .goods-reason b { color:#24683b; }
+    .goods-actions { flex-wrap:wrap; }
+    @media(max-width:700px) {
+      .goods-controls > label,.goods-filter-switch { flex-basis:auto; }
+    }
+  </style>
 </head>
 <body>
   <main class="shell wide">
@@ -31,8 +44,8 @@
     </section>
     <p id="goodsRangeMsg" class="msg"></p>
     <section id="goodsList"></section>
-    <p id="goodsMsg" class="msg"></p>
+    <p id="goodsMsg" class="msg" role="status" aria-live="polite"></p>
   </main>
-  <script src="/goods-receipts.js?v=20260929-goods-range"></script>
+  <script src="/goods-receipts.js?v=20261022-goods-review"></script>
 </body>
 </html>
