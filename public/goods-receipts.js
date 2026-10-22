@@ -54,7 +54,7 @@ function prepareRangeEntries() {
   let duplicateGroups = 0;
   for (const items of groups.values()) {
     if (items.length < 2) continue;
-    duplicateGroups += 1;
+    if (items.some(item => item.review?.status !== "ok")) duplicateGroups += 1;
     const dates = [...new Set(items.map(item => item.date))].sort();
     const sameDay = dates.length === 1;
     for (const item of items) {
@@ -72,7 +72,7 @@ function prepareRangeEntries() {
 function renderSummary() {
   const prepared = prepareRangeEntries();
   const total = prepared.entries.length;
-  const unusual = prepared.entries.filter(item => ["danger", "high", "warning"].includes(item.level)).length;
+  const unusual = prepared.entries.filter(item => !item.review && ["danger", "high", "warning"].includes(item.level)).length;
   const latest = goodsData.summary?.latestDate || "";
   summaryBox.innerHTML = `<div class="goods-summary-grid"><article><small>Wareneingänge im Zeitraum</small><strong>${total}</strong></article><article class="danger"><small>Doppelte / auffällige Belege</small><strong>${prepared.duplicateGroups}</strong></article><article class="warning"><small>Hohe Warenwerte</small><strong>${unusual}</strong></article><article><small>Aktueller Datenstand</small><strong>${dateText(latest) || "–"}</strong></article></div>`;
   renderRangeStatus();
@@ -101,7 +101,7 @@ function renderList() {
   const prepared = prepareRangeEntries().entries;
   const entries = prepared.filter(item =>
     (!goodsSupplier || item.supplier === goodsSupplier) &&
-    (goodsFilter === "all" || alerts.has(item.level) || item.review?.status === "duplicate")
+    (goodsFilter === "all" || item.review?.status === "duplicate" || (!item.review && alerts.has(item.level)))
   ).sort((a, b) => {
     if (goodsSort === "date") return String(b.date).localeCompare(String(a.date)) || String(a.supplier).localeCompare(String(b.supplier), "de") || String(a.reference).localeCompare(String(b.reference), "de", { numeric: true });
     return String(a.supplier).localeCompare(String(b.supplier), "de") || String(b.date).localeCompare(String(a.date)) || String(a.department).localeCompare(String(b.department), "de") || String(a.reference).localeCompare(String(b.reference), "de", { numeric: true });
@@ -113,15 +113,36 @@ function renderList() {
     previousSupplier = item.supplier;
     const supplierInline = goodsSort === "date" ? `<small>${escapeHtml(item.supplier)}</small>` : `<small>${escapeHtml(dateText(item.date))}</small>`;
     const dateInline = goodsSort === "date" ? `<span>${escapeHtml(dateText(item.date))}</span>` : "";
-    return `${supplierHeading}<article class="goods-entry ${escapeHtml(item.level)} ${item.review ? "reviewed" : ""}">
+    return `${supplierHeading}<article class="goods-entry ${escapeHtml(item.level)} ${item.review?.status === "ok" ? "reviewed" : item.review?.status === "duplicate" ? "reviewed-duplicate" : ""}">
     <header><div>${supplierInline}<h2>${escapeHtml(item.department || "Wareneingang")}</h2>${dateInline}</div><strong>${escapeHtml(money(item.value))}</strong></header>
     <div class="goods-reference"><span>Referenzbeleg</span><b>${escapeHtml(item.reference)}</b></div>
-    <p class="goods-reason"><b>${escapeHtml(levelLabel(item))}</b><span>${escapeHtml(item.reason || "")}</span></p>
+    <p class="goods-reason"><b>${escapeHtml(levelLabel(item))}</b><span>${escapeHtml(item.review?.status === "ok" ? "Als geprüft und in Ordnung gespeichert. Der Wareneingang bleibt unverändert." : item.review?.status === "duplicate" ? "Als Doppelbuchung bestätigt. Es wurde keine Buchung gelöscht oder storniert; die Korrektur muss im Warenwirtschaftssystem erfolgen." : item.reason || "")}</span></p>
     ${item.baseline?.count >= 10 ? `<p class="goods-baseline">Typischer Warenwert bei diesem Lieferanten: <b>${escapeHtml(money(item.baseline.typical))}</b> · Vergleich aus ${item.baseline.count} Lieferungen</p>` : ""}
     ${item.duplicateDates?.length ? `<p class="goods-duplicate-dates">Gefunden am: ${item.duplicateDates.map(dateText).join(" und ")}</p>` : ""}
     <div class="goods-actions"><button data-review-id="${item.id}" data-review-status="ok" class="secondary">In Ordnung</button><button data-review-id="${item.id}" data-review-status="duplicate" class="danger">Doppelbuchung bestätigen</button></div>
   </article>`; }).join("")}</div>`;
-  listBox.querySelectorAll("[data-review-id]").forEach(button => button.addEventListener("click", async () => { await api("/api/me/goods-receipts/review", { method: "POST", body: { id: button.dataset.reviewId, status: button.dataset.reviewStatus } }); await loadGoods(false); }));
+  listBox.querySelectorAll("[data-review-id]").forEach(button => button.addEventListener("click", async () => {
+    const cardButtons = [...button.closest(".goods-entry").querySelectorAll("button")];
+    cardButtons.forEach(item => { item.disabled = true; });
+    msg.classList.remove("error");
+    msg.textContent = "Prüfung wird gespeichert…";
+    try {
+      const id = button.dataset.reviewId, status = button.dataset.reviewStatus;
+      await api("/api/me/goods-receipts/review", { method: "POST", body: { id, status } });
+      // The server has saved the review; reflect it without a second full download.
+      const entry = goodsData.entries.find(item => item.id === id);
+      if (entry) entry.review = { status };
+      renderAll();
+      msg.textContent = status === "ok"
+        ? "Gespeichert: in Ordnung. Unter „Alle Wareneingänge“ bleibt der Beleg sichtbar."
+        : "Gespeichert: Doppelbuchung bestätigt. Keine Buchung wurde gelöscht oder storniert.";
+    } catch (error) {
+      msg.textContent = error.message;
+      msg.classList.add("error");
+    } finally {
+      cardButtons.forEach(item => { item.disabled = false; });
+    }
+  }));
 }
 
 function fillSuppliers() {
