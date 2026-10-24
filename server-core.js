@@ -4,7 +4,8 @@ const path = require("path");
 const crypto = require("crypto");
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+if (!ADMIN_PASSWORD) throw new Error("ADMIN_PASSWORD muss in den Servereinstellungen gesetzt sein.");
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
@@ -26,7 +27,7 @@ const DB_CACHE_TTL_MS = 60 * 1000;
 // Keep the original key pair as a compatibility fallback so existing devices
 // continue receiving push messages until Render environment values are set.
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || "BGl8Kj0c9KZ2Ek7WKG3QjvWKiY2NWp6A-uSc2Iz4OlDGA51abixHEPKVl638OR_5W8Y1A96txs-ZCXlzTsDuBzE";
-const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "mW6Xe15oKonHIx5-6jn8oVxkkOtxw4rmOOfTDCDcK6s";
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || "";
 const PUSH_CONTACT = process.env.PUSH_CONTACT || "mailto:admin@example.com";
 let pgPool = null;
 let webPush = null;
@@ -1864,6 +1865,26 @@ async function testGmxConnection(db) {
   }
 }
 
+async function markOpenedReportMailsRead(client) {
+  // Fetch headers only. Do not retain mail bodies or attachments for read status.
+  const uids = await client.search({ seen: false, from: REVENUE_REPORT_SENDER }, { uid: true });
+  let marked = 0;
+  for (const uid of uids.slice(-200)) {
+    const message = await client.fetchOne(uid, { envelope: true }, { uid: true });
+    const envelope = message?.envelope;
+    const senderMatches = (envelope?.from || []).some(sender =>
+      String(sender.address || "").trim().toLowerCase() === REVENUE_REPORT_SENDER);
+    const subject = String(envelope?.subject || "").trim().toLowerCase();
+    const reportMatches = subject.startsWith(REVENUE_REPORT_PREFIX) ||
+      subject.startsWith(GOODS_RECEIPT_PREFIX) || subject.startsWith("frequenz");
+    if (!senderMatches || !reportMatches) continue;
+    const saved = await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true });
+    if (saved === false) throw new Error("GMX konnte eine Berichtsmail nicht als gelesen markieren.");
+    marked++;
+  }
+  return marked;
+}
+
 async function importRevenueFromGmx(db) {
   const { ImapFlow } = require("imapflow");
   const { simpleParser } = require("mailparser");
@@ -1879,11 +1900,13 @@ async function importRevenueFromGmx(db) {
     auth: { user: credentials.email, pass: credentials.password }, logger: false
   });
   let imported = 0;
+  let markedRead = 0;
   let latest = null;
   try {
     await client.connect();
     const lock = await client.getMailboxLock("INBOX");
     try {
+      markedRead = await markOpenedReportMailsRead(client);
       const since = new Date(Date.now() - 21 * 86400000);
       const uids = await client.search({ since }, { uid: true });
       for (const uid of uids.slice(-60).reverse()) {
@@ -1950,7 +1973,8 @@ async function importRevenueFromGmx(db) {
     state.reportSchemaVersion = 5;
     state.lastSuccessAt = new Date().toISOString();
     state.lastResult = imported ? `${imported} Umsatzbericht(e) importiert.` : "Keine neue passende Umsatzmail gefunden.";
-    return { ok: true, imported, entry: latest, message: state.lastResult };
+    if (markedRead) state.lastResult += ` ${markedRead} Berichtsmail(s) als gelesen markiert.`;
+    return { ok: true, imported, markedRead, entry: latest, message: state.lastResult };
   } catch (error) {
     state.lastError = error.message || "GMX-Import fehlgeschlagen.";
     throw error;
